@@ -22,8 +22,10 @@ pip install -r requirements.txt
 python app.py                     # downloads the trained weights (first run only), then opens the app
 ```
 
-Open http://127.0.0.1:7860, type some text, and click a suggestion to insert it. Each column shows one model's
-top-3 next words and how long it took. Add `--share` for a public link (for example from Google Colab).
+Open http://127.0.0.1:7860, type some text, and click a suggestion to insert it. The three big buttons under the
+text box are the keyboard itself (GPT-2 INT8). Below them, "Compare the model ladder" shows every model's top-3
+next words and its response time side by side; clicking any of those words inserts it too. Add `--share` for a
+public link (for example from Google Colab).
 
 The weights are not in git. They are in the Hugging Face model repo
 [`Waxech/smart-keyboard-models`](https://huggingface.co/Waxech/smart-keyboard-models) (`models_repo` in
@@ -66,7 +68,7 @@ flowchart TD
         Q["GPT-2 small<br/>byte-level BPE, INT8 (keyboard model)"]
     end
     M --> D["4. Shared beam search (keyboard/predict.py)<br/>glues sub-word pieces into whole words, keeps the top 3"]
-    D --> E["5. Suggestion buttons + latency per model (app.py)"]
+    D --> E["5. Keyboard buttons (GPT-2 INT8) and a compare panel<br/>top 3 + latency for every model (app.py)"]
 ```
 
 All models predict sub-word pieces. `keyboard/predict.py` turns any of them into a keyboard with the same small
@@ -100,7 +102,26 @@ If the text ends in the middle of a word, only completions of that word are sugg
 
 ## Results
 
-Run `python -m keyboard.cli evaluate`; the table is written to [`results/results.md`](results/results.md).
+Our run (Google Colab: training and FP32 perplexity on a Tesla T4, latency on the Colab CPU), from
+[`results/results.md`](results/results.md):
+
+| Model | Precision | Perplexity per word | Top-3 next-word accuracy | Size (MB) | Latency per suggestion (ms) |
+| --- | --- | --- | --- | --- | --- |
+| 4-gram add-one | counts | 87292.3 | 12.8% | 15.9 | 3.3 ± 0.3 |
+| 4-gram Kneser-Ney | counts | 660.5 | 30.4% | 15.9 | 5.7 ± 1.0 |
+| Feedforward NN | FP32 | 1245.0 | 25.2% | 21.8 | 9.5 ± 1.3 |
+| GPT-2 fine-tuned | FP32 | 40.2 | 47.7% | 497.8 | 356.7 ± 75.5 |
+| GPT-2 fine-tuned (the app's model) | INT8 | 41.9 | 46.8% | 342.0 | 215.7 ± 51.2 |
+
+Test split: 2,183 paragraphs, 240,464 words; top-3 accuracy and latency over the same 1,000 test positions.
+Latency: mean ± std of one suggestion call on an Intel Xeon @ 2.00GHz (2 cores, 1 PyTorch thread).
+
+The quantize step's check on 2,048 validation tokens (perplexity per GPT-2 token): FP32 30.22; plain dynamic
+INT8 5687.34; per-channel weights 3682.95; + SmoothQuant (alpha 0.5) 34.72; + the 12 most sensitive layers
+kept in FP32 31.52 (final: 37 of 49 linear layers in INT8). The largest INT8 error was in
+`transformer.h.2.mlp.c_proj`, the MLP output layer of block 2, which comes after a GELU and cannot be smoothed.
+
+To reproduce, run `python -m keyboard.cli all` (or the Colab notebook); `evaluate` rewrites `results/results.md`.
 
 ## Notes on the implementation
 
